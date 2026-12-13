@@ -59,15 +59,13 @@ def load(db_modified):
 
 
 if not DB.exists():
-    st.error('The database was not found. Run python src/01_extract.py first, '
-             'then start this page again.')
+    st.error('Database not found. Run python src/01_extract.py first, then reload this page.')
     st.stop()
 
 try:
     dis, imp, summ, bat, chg_all = load(DB.stat().st_mtime)
 except (pd.errors.DatabaseError, KeyError):
-    st.error('The database is from an older version of the project. '
-             'Run python src/01_extract.py again, then refresh this page.')
+    st.error('The database is out of date. Run python src/01_extract.py again, then reload this page.')
     st.stop()
 sm = summ.set_index('battery_id')
 all_cells = sorted(dis.battery_id.unique())
@@ -78,14 +76,14 @@ st.sidebar.header('Settings')
 cells = st.sidebar.multiselect('Batteries to show', all_cells, default=all_cells)
 eol_line = st.sidebar.slider(
     'Worn-out line (health %)', 60, 90, 80,
-    help='A battery counts as worn out when its health falls below this level. 80% is a common rule of thumb.')
+    help='A battery counts as worn out when its health drops below this number. 80% is a common choice.')
 margin = st.sidebar.slider(
     'Early warning: points above the worn-out line', 1, 15, 5,
-    help='The early warning fires this many points before the worn-out line, so there is time to act.')
+    help='The early warning goes off this many points before the worn-out line, so there is time to act.')
 warn_line = eol_line + margin
 
 if not cells:
-    st.warning('Pick at least one battery in the sidebar to see results.')
+    st.warning('Pick at least one battery in the sidebar.')
     st.stop()
 
 d = dis[dis.battery_id.isin(cells)]
@@ -94,19 +92,21 @@ n_cells, n_cycles = len(all_cells), int(dis.cycle_no.max())
 # ---------- header ----------
 st.title('Battery ageing dashboard')
 st.markdown(
-    f'<div class="lede">NASA charged and emptied {n_cells} lithium-ion batteries up to {n_cycles} times each '
-    'and recorded what happened. A battery holds less charge the more it is used, so its health falls. '
+    f'<div class="lede">NASA tested {n_cells} lithium-ion batteries by charging and emptying them again and again, '
+    f'up to {n_cycles} times each, and wrote down what happened. A battery holds less charge the more it is used. '
     'This page shows how fast each battery wore out, how much warning an early alert would have given, '
     'and what else changed along the way.</div>', unsafe_allow_html=True)
 
 with st.expander('What do these terms mean?'):
     st.markdown(
-        '- **Health (State of Health):** the charge the battery holds now, as a percentage of what it held when new. 100% is like new.\n'
-        '- **Worn-out line:** the health level where we treat the battery as at the end of its useful life.\n'
-        '- **Early warning:** an alert set a few points above the worn-out line.\n'
-        '- **Cycle:** one full discharge of the battery in the test.\n'
-        '- **Internal resistance (Re and Rct):** how strongly the battery resists current flowing through it. Re is the electrolyte resistance and Rct is the charge-transfer resistance.\n'
-        '- **Peak temperature:** the hottest reading during one discharge.')
+        '- **Health:** how much charge the battery can hold now, compared with when it was new. 100% means like new.\n'
+        '- **Worn-out line:** the health level below which we call a battery worn out. 80% is a common choice.\n'
+        '- **Early warning:** an alert that goes off a few points before the worn-out line, so there is time to act.\n'
+        '- **Cycle:** one full emptying of the battery during the test.\n'
+        '- **Ah (amp-hours):** a way of measuring how much charge a battery holds or moves.\n'
+        '- **Internal resistance (Re and Rct):** how hard it is for current to flow through the battery. '
+        'Re and Rct are two different parts of it. A higher number means more resistance.\n'
+        '- **Hottest reading:** the highest temperature recorded during one discharge (emptying) or one charge.')
 
 # ---------- per-battery numbers ----------
 summary = {}
@@ -129,15 +129,15 @@ def gauge_card(name, s):
     width = max(0.0, min(100.0, s['health']))
     warn_txt = f"cycle {s['warn']}" if s['warn'] is not None else 'not reached'
     eol_txt = f"cycle {s['eol']}" if s['eol'] is not None else 'not reached'
-    facts = (f'<div>Early warning (below {warn_line}%): <b>{warn_txt}</b></div>'
-             f'<div>Worn out (below {eol_line}%): <b>{eol_txt}</b></div>')
+    facts = (f'<div>Early warning (health below {warn_line}%): <b>{warn_txt}</b></div>'
+             f'<div>Worn out (health below {eol_line}%): <b>{eol_txt}</b></div>')
     if s['warn'] is not None and s['eol'] is not None:
-        facts += f"<div>Notice before worn out: <b>{s['eol'] - s['warn']} cycles</b></div>"
+        facts += f"<div>Warning came <b>{s['eol'] - s['warn']} cycles</b> before worn out</div>"
     return (f'<div class="bcard"><div class="bhead"><span class="bname">{name}</span>'
             f'<span class="bstate" style="color:{colour}">{s["state"]}</span></div>'
             f'<div class="bgauge"><div class="btrack"><div class="bfill" '
             f'style="width:{width:.1f}%;background:{colour}"></div></div><div class="bnub"></div></div>'
-            f'<div class="bpct">{s["health"]:.1f}%<span class="bsub"> health (last 5 cycles)</span></div>'
+            f'<div class="bpct">{s["health"]:.1f}%<span class="bsub"> health (average of last 5 cycles)</span></div>'
             f'<div class="bfacts">{facts}</div></div>')
 
 
@@ -164,32 +164,36 @@ findings = []
 if len(summary) > 1:
     ordered = sorted(summary.items(), key=lambda kv: kv[1]['net'], reverse=True)
     (fb, fs), (sb, ss) = ordered[0], ordered[-1]
-    text = (f"{fb} lost health fastest, with a net loss of {fs['net']:.1f} points per 100 cycles "
-            f"(fitted trend {fs['fit']:.1f}). {sb} was slowest, at {ss['net']:.1f} ({ss['fit']:.1f}).")
+    text = (f"{fb} lost health fastest, at {fs['net']:.1f} points per 100 cycles from start to end "
+            f"({fs['fit']:.1f} using the trend line). {sb} was slowest, at {ss['net']:.1f} ({ss['fit']:.1f}).")
     spread = bat[bat.battery_id.isin(cells)].cutoff_v_median
     if spread.max() - spread.min() > 0.1:
-        text += (' The cells were discharged to different cutoff voltages, so read this as a '
-                 'description, not a ranking of cell quality.')
+        text += (' The batteries were emptied down to different voltage levels, so this describes these '
+                 'cells and does not show which one is better made.')
     findings.append(text)
 else:
     b, s = next(iter(summary.items()))
-    findings.append(f"{b} had a net loss of {s['net']:.1f} points of health per 100 cycles "
-                    f"(fitted trend {s['fit']:.1f}).")
+    findings.append(f"{b} lost {s['net']:.1f} points of health per 100 cycles from start to end "
+                    f"({s['fit']:.1f} using the trend line).")
 notices = {b: s['eol'] - s['warn'] for b, s in summary.items()
            if s['warn'] is not None and s['eol'] is not None}
 if notices:
-    short = min(notices, key=notices.get)
-    findings.append(f'With the early warning at {warn_line}%, the alert came {min(notices.values())} to '
-                    f'{max(notices.values())} cycles before the worn-out line. The shortest notice was '
-                    f'{short} ({notices[short]} cycles).')
+    lo, hi = min(notices.values()), max(notices.values())
+    span = f'{lo} cycles' if lo == hi else f'{lo} to {hi} cycles'
+    text = f'With the early warning at {warn_line}% health, the alert came {span} before the worn-out line.'
+    if len(notices) > 1:
+        short = min(notices, key=notices.get)
+        text += f' The shortest warning was for {short}: {notices[short]} cycles.'
+    text += ' This is worked out after the test, so it is not a prediction.'
+    findings.append(text)
 if rises:
     if min(rises) > 0:
-        findings.append(f'Internal resistance (Re) was {min(rises):.0f}% to {max(rises):.0f}% higher when '
-                        'batteries were worn (below 80% health) than when healthy (90 to 100%).')
+        findings.append(f'Internal resistance (Re) was about {min(rises):.0f}% to {max(rises):.0f}% higher when '
+                        'batteries were worn (health below 80%) than when they were healthy (health 90 to 100%).')
     else:
-        findings.append('Internal resistance (Re) did not rise consistently between healthy and worn batteries.')
-findings.append(f'Peak discharge temperature stayed between {d.max_temp_c.min():.1f} and '
-                f'{d.max_temp_c.max():.1f} \u00b0C. That does not show that heat caused the wear.')
+        findings.append('Internal resistance (Re) did not go up consistently as the batteries wore.')
+findings.append(f'During emptying, the hottest reading stayed between {d.max_temp_c.min():.1f} and '
+                f'{d.max_temp_c.max():.1f} \u00b0C. This does not show that heat caused the wear.')
 
 st.subheader('What the data shows')
 for f in findings:
@@ -211,10 +215,11 @@ tab1, tab2, tab3, tab4, tab5 = st.tabs(
     ['Health over time', 'Wear rate', 'Temperature', 'Internal resistance', 'Charging behaviour'])
 
 with tab1:
-    st.markdown('<div class="note">Each line is one battery. The higher the line, the more capacity it still has. '
-                'The diamonds mark the early warning and the crosses mark the worn-out line. '
-                'The upward jumps are most likely capacity recovering after rest periods in the test. '
-                'Because of them, the warning points use a 5-cycle average.</div>', unsafe_allow_html=True)
+    st.markdown('<div class="note">Each line is one battery. A higher line means the battery can still hold more charge. '
+                'Diamonds mark the early warning and crosses mark the worn-out line. '
+                'The small jumps upward are probably capacity coming back after the battery rested. '
+                'Because of those jumps, the warning and worn-out points use an average of 5 cycles.</div>',
+                unsafe_allow_html=True)
     fig = go.Figure()
     for b, g in d.groupby('battery_id'):
         g = g.sort_values('cycle_no')
@@ -236,48 +241,52 @@ with tab1:
     fig.add_hline(y=warn_line, line_dash='dot', line_color='rgba(217,119,6,.8)',
                   annotation_text=f'Early warning ({warn_line}%)', annotation_position='top right')
     fig.update_yaxes(range=[min(50, d.soh_pct.min() - 3), 104], title_text='Health (%)')
-    fig.update_xaxes(title_text='Discharge cycle')
+    fig.update_xaxes(title_text='Cycle')
     st.plotly_chart(style(fig, 440))
 
 with tab2:
-    st.markdown('<div class="note">Two different measures of how fast health fell, both in points of health per 100 cycles. '
-                'The <b>solid bar</b> is the net loss: the start of the test compared with the end, ignoring what happened in between. '
-                'The <b>hatched bar</b> is the fitted trend: the slope of a straight line through every cycle, which is pulled by '
-                'the shape of the curve and by the recovery jumps. They agree when a battery fades steadily and differ when '
-                'the fade speeds up or slows down. The end-of-test values include a recovery after a long rest, '
-                'so the net loss is probably a little understated.</div>', unsafe_allow_html=True)
+    st.markdown('<div class="note">Two ways to measure how fast each battery lost health. '
+                'Both are in points of health lost per 100 cycles. '
+                '<b>Solid bar:</b> the total health lost from the start of the test to the end, spread over the cycles. '
+                '<b>Hatched bar:</b> how steep the best-fit straight line is through all the points. '
+                'If a battery wears at a steady pace, the two bars are close. '
+                'If the pace speeds up or slows down, they differ. '
+                'The batteries rested for about 19.5 hours just before the end of the test, '
+                'and capacity tends to come back after rest, so the solid bar is probably a little too low.</div>',
+                unsafe_allow_html=True)
     wear = pd.DataFrame(
-        [{'Battery': b, 'Measure': 'Net loss', 'Points per 100 cycles': s['net']} for b, s in summary.items()] +
-        [{'Battery': b, 'Measure': 'Fitted trend', 'Points per 100 cycles': s['fit']} for b, s in summary.items()])
-    fig = px.bar(wear, x='Battery', y='Points per 100 cycles', color='Battery', pattern_shape='Measure',
+        [{'Battery': b, 'Measure': 'Start to end', 'Points lost per 100 cycles': s['net']} for b, s in summary.items()] +
+        [{'Battery': b, 'Measure': 'Trend line', 'Points lost per 100 cycles': s['fit']} for b, s in summary.items()])
+    fig = px.bar(wear, x='Battery', y='Points lost per 100 cycles', color='Battery', pattern_shape='Measure',
                  pattern_shape_sequence=['', '/'], color_discrete_map=colours, barmode='group',
-                 text=wear['Points per 100 cycles'].round(1))
+                 text=wear['Points lost per 100 cycles'].round(1))
     fig.update_traces(textposition='outside', cliponaxis=False)
     fig.update_layout(showlegend=False)
     st.plotly_chart(style(fig, 400, hover='closest'))
 
 with tab3:
-    st.markdown('<div class="note">The hottest reading during each discharge. Temperature varied within a narrow '
-                'band. Read it as context, not as a cause of the wear.</div>', unsafe_allow_html=True)
+    st.markdown('<div class="note">The hottest reading in each discharge, cycle by cycle. '
+                'The temperature stayed in a narrow range. Treat it as background information. '
+                'It does not show what caused the wear.</div>', unsafe_allow_html=True)
     fig = px.line(d, x='cycle_no', y='max_temp_c', color='battery_id', color_discrete_map=colours,
-                  labels={'cycle_no': 'Discharge cycle', 'max_temp_c': 'Peak temperature (\u00b0C)',
+                  labels={'cycle_no': 'Cycle', 'max_temp_c': 'Hottest reading (\u00b0C)',
                           'battery_id': ''})
     fig.update_traces(line=dict(width=2.2))
     st.plotly_chart(style(fig, 400))
 
 with tab4:
-    st.markdown('<div class="note">Internal resistance, averaged within three health bands. '
-                'Taller bars mean the battery resists current more. Compare the bars from left to right: '
-                'healthy, partly worn, worn.</div>', unsafe_allow_html=True)
+    st.markdown('<div class="note">Internal resistance, averaged for three health levels. '
+                'A taller bar means the battery resists current more. '
+                'Read each battery from left to right: healthy, partly worn, worn.</div>', unsafe_allow_html=True)
     if bands.empty:
         st.info('No resistance measurements match the selected batteries.')
     else:
         c1, c2 = st.columns(2)
-        for col, field, title in ((c1, 're_ohm', 'Re, electrolyte resistance (ohm)'),
-                                  (c2, 'rct_ohm', 'Rct, charge-transfer resistance (ohm)')):
+        for col, field, title in ((c1, 're_ohm', 'Re (ohm)'),
+                                  (c2, 'rct_ohm', 'Rct (ohm)')):
             fig = px.bar(bands, x='Health band', y=field, color='battery_id', barmode='group',
                          color_discrete_map=colours, category_orders={'Health band': BAND_ORDER},
-                         labels={field: title, 'battery_id': ''})
+                         labels={field: title, 'battery_id': '', 'Health band': 'Health level'})
             col.plotly_chart(style(fig, 380, hover='closest'))
 
 with tab5:
@@ -289,7 +298,7 @@ with tab5:
     if has_active:
         clean['active_min'] = clean['charge_active_s'] / 60
 
-    # Is the logged duration the same for every selected cell at every charge?
+    # Is the recorded charge time the same for every selected battery at every charge?
     wide = clean.pivot(index='charge_no', columns='battery_id', values='duration_s').dropna()
     same_duration = (len(cells) > 1 and len(wide) > 0
                      and np.allclose(wide.to_numpy(), wide.to_numpy()[:, [0]]))
@@ -298,37 +307,37 @@ with tab5:
         parts = np.array_split(g.sort_values('charge_no')[col].dropna().to_numpy(), 3)
         return parts[0].mean(), parts[-1].mean()
 
-    st.markdown('<div class="note">Positive current means charging in these files. Each charge holds a constant '
-                'current of about 1.5 A until the cell reaches its full voltage, then the current tapers off. '
-                'Records flagged as implausible are left out of the charts and listed at the bottom.</div>',
+    st.markdown('<div class="note">Positive current means the battery is charging. Each charge starts at a steady current '
+                'of about 1.5 amps until the battery reaches full voltage, and then the current slowly falls. '
+                'Readings that look impossible are left out of the charts and listed at the bottom.</div>',
                 unsafe_allow_html=True)
 
     notes = []
     if same_duration:
-        notes.append('The logged charge duration is identical for every selected cell at every charge, so it describes '
-                     'how the test was run, not how the cells behaved. The charts below use measures taken from each '
-                     'cell\'s own voltage and current traces.')
+        notes.append('The recorded charge time is exactly the same for every battery at every charge. '
+                     'That means it shows how the test was run, not how the batteries behaved. '
+                     'The charts below use readings taken from each battery\'s own voltage and current.')
     moves = {b: first_last(g, 'cc_min') for b, g in clean.groupby('battery_id')}
     if moves:
         fell = all(l < f for f, l in moves.values())
         detail = ', '.join(f'{b} {f:.0f} to {l:.0f} min' for b, (f, l) in moves.items())
-        text = (f"The time to reach full voltage {'fell' if fell else 'changed'} between the first and last third "
-                f'of each cell\'s life: {detail}.')
+        text = (f"The time to reach full voltage {'went down' if fell else 'changed'} from the first third to the "
+                f'last third of each battery\'s life: {detail}.')
         if fell:
-            text += (' This is consistent with the rising internal resistance on the Internal resistance tab, '
-                     'but this data does not prove the link.')
+            text += (' This fits with internal resistance rising (see the Internal resistance tab), '
+                     'but this data does not prove the two are linked.')
         notes.append(text)
         lvl = clean.groupby('battery_id')['cc_current_a'].median()
-        notes.append(f'The constant-current level stayed at about {lvl.min():.2f} to {lvl.max():.2f} A in every cell.')
+        notes.append(f'The steady charging current stayed at about {lvl.min():.2f} to {lvl.max():.2f} amps in every battery.')
         below = clean.max_temp_c.max() < d.max_temp_c.min()
-        notes.append(f'Peak charge temperature stayed between {clean.max_temp_c.min():.1f} and '
+        notes.append(f'The hottest reading while charging stayed between {clean.max_temp_c.min():.1f} and '
                      f'{clean.max_temp_c.max():.1f} \u00b0C, '
-                     f"{'below' if below else 'compared with'} the {d.max_temp_c.min():.0f} to "
-                     f'{d.max_temp_c.max():.0f} \u00b0C seen during discharge.')
+                     f"{'lower than' if below else 'compared with'} {d.max_temp_c.min():.0f} to "
+                     f'{d.max_temp_c.max():.0f} \u00b0C while emptying.')
     n_flag = int(cc_all.is_suspect.sum())
     if n_flag:
-        notes.append(f'{n_flag} charge records were flagged as implausible (voltage above 4.3 V or shorter than '
-                     '1,000 s) and are excluded from the charts.')
+        notes.append(f'{n_flag} charge records looked impossible (voltage above 4.3 V, or shorter than 1,000 seconds) '
+                     'and are left out of the charts.')
     for t in notes:
         st.markdown(f'<div class="finding">{t}</div>', unsafe_allow_html=True)
 
@@ -340,21 +349,21 @@ with tab5:
             fig.update_yaxes(range=yrange)
         return style(fig, 340)
 
-    st.markdown('#### Measured from each cell\'s own traces')
+    st.markdown('#### Readings from each battery')
     a, b_ = st.columns(2)
     a.markdown('**Time to reach full voltage (min)**')
     a.plotly_chart(cell_line(clean, 'cc_min', 'Minutes'))
-    b_.markdown('**Charge delivered (Ah)**')
+    b_.markdown('**Charge added in each charge (Ah)**')
     b_.plotly_chart(cell_line(clean, 'charged_ah', 'Ah'))
     c_, d_ = st.columns(2)
-    c_.markdown('**Peak temperature during charge (\u00b0C)**')
+    c_.markdown('**Hottest reading while charging (\u00b0C)**')
     c_.plotly_chart(cell_line(clean, 'max_temp_c', '\u00b0C'))
-    d_.markdown('**Constant-current level (A)**')
+    d_.markdown('**Steady charging current (amps)**')
     d_.plotly_chart(cell_line(clean, 'cc_current_a', 'Amps', yrange=[0, 2]))
 
-    st.markdown('#### Charge duration')
+    st.markdown('#### Charge time')
     e, f_ = st.columns(2)
-    e.markdown('**Logged duration (min)**' + (' - identical for every cell' if same_duration else ''))
+    e.markdown('**Recorded charge time (min)**' + (' (the same for every battery)' if same_duration else ''))
     fig = go.Figure()
     for k, (b, g) in enumerate(clean.sort_values('charge_no').groupby('battery_id')):
         fig.add_trace(go.Scatter(x=g.charge_no, y=g.duration_min, mode='lines', name=b,
@@ -363,12 +372,12 @@ with tab5:
     fig.update_yaxes(title_text='Minutes')
     e.plotly_chart(style(fig, 340))
     if has_active:
-        f_.markdown('**Time the charging current stayed above 50 mA (min)**')
+        f_.markdown('**Time until charging current fell below 0.05 amps (min)**')
         f_.plotly_chart(cell_line(clean, 'active_min', 'Minutes'))
     else:
-        f_.info('Run python src/01_extract.py again to add the per-cell charging time.')
+        f_.info('Run python src/01_extract.py again to add this chart.')
 
-    with st.expander('Charge records to investigate'):
+    with st.expander('Odd charge records to check'):
         med_ah = clean.charged_ah.median()
         typical_cc = clean.cc_current_a.median()
         odd_cc = clean[(clean.cc_current_a - typical_cc).abs() > 0.25].index
@@ -377,43 +386,43 @@ with tab5:
 
         def reason(r):
             if r.is_suspect == 1:
-                return 'Flagged: ' + r.suspect_reason
+                return 'Left out of the charts: ' + r.suspect_reason
             if r.charge_no == 1:
-                return (f'First record of the test: {r.charged_ah:.2f} Ah delivered against a median of '
-                        f'{med_ah:.2f} Ah. Not flagged by the rules.')
-            return (f'Constant-current level {r.cc_current_a:.2f} A against a typical {typical_cc:.2f} A. '
-                    'Not flagged by the rules.')
+                return (f'First charge of the test. It added only {r.charged_ah:.2f} Ah, '
+                        f'against a typical {med_ah:.2f} Ah. Kept in the charts.')
+            return (f'The steady charging current was {r.cc_current_a:.2f} amps, '
+                    f'against a typical {typical_cc:.2f}. Kept in the charts.')
 
         table = pd.DataFrame({
-            'Battery': rec.battery_id, 'Charge no': rec.charge_no,
-            'Logged duration (s)': rec.duration_s.round(1), 'Max voltage (V)': rec.max_voltage_v.round(2),
-            'Time to full voltage (s)': rec.cc_time_s.round(0), 'Charge delivered (Ah)': rec.charged_ah.round(3),
+            'Battery': rec.battery_id, 'Charge number': rec.charge_no,
+            'Recorded time (s)': rec.duration_s.round(1), 'Highest voltage (V)': rec.max_voltage_v.round(2),
+            'Time to full voltage (s)': rec.cc_time_s.round(0), 'Charge added (Ah)': rec.charged_ah.round(3),
             'Why it is listed': [reason(r) for r in rec.itertuples()]})
         st.dataframe(table, hide_index=True,
                      column_config={'Why it is listed': st.column_config.TextColumn('Why it is listed', width='large')})
-        st.markdown('<div class="note">Two rules flag a record as implausible: a voltage above 4.3 V, or a duration '
-                    'under 1,000 s. Voltages above 4.3 V cannot come from a single lithium-ion cell, so those records '
-                    'are most likely recording errors. That is a likely explanation, not a confirmed one. '
-                    'The table also lists the first record and any record whose constant-current level is more than '
-                    '0.25 A from the typical level. Those are listed but not excluded. All of these limits are my '
-                    'choices, and every record is kept in the database.</div>', unsafe_allow_html=True)
+        st.markdown('<div class="note">A record is left out of the charts if its voltage is above 4.3 V or if it lasts '
+                    'under 1,000 seconds. A single lithium-ion battery cannot reach 4.3 V, so those records are most '
+                    'likely recording errors, but I have not confirmed that. The first charge, and any record whose '
+                    'steady current is more than 0.25 amps away from typical, are listed here but kept in the charts. '
+                    'I chose these limits myself. Nothing is deleted from the database.</div>', unsafe_allow_html=True)
 
 with st.expander('Data notes and limits'):
     ambient = ', '.join(f'{a:g}' for a in sorted(dis.ambient_c.unique()))
     cutoffs = ', '.join(f'{r.battery_id} {r.cutoff_v_median:.2f} V' for r in bat.itertuples())
     st.markdown(
         '- **Source:** NASA Prognostics Center of Excellence Battery Data Set (Saha and Goebel, 2007). '
-        'The files used here came from a public copy of that data set.\n'
-        f'- **Scope:** {n_cells} cells, all tested at {ambient} \u00b0C ambient. This is small lab data, '
-        'so it does not represent a real battery fleet, and the effect of ambient temperature cannot be tested.\n'
-        '- **Health:** capacity divided by the average of each cell\'s first three discharges.\n'
-        '- **Status, warning cycles and health bands** use a 5-cycle average of health. '
-        'The line chart shows the raw values, so cycle numbers can differ slightly from a raw-curve count.\n'
-        '- **Logged times:** charge and discharge durations were identical across all cells even though capacities differ, '
-        'so they are not used as measures of cell behaviour.\n'
-        f'- **Cutoff voltages:** the lowest discharge voltage reached differed by cell ({cutoffs}), '
-        'so differences between cells need care.\n'
-        '- **Cycling schedule:** the cells were cycled together, so they share rest periods and conditions. '
-        'They are not independent repeats.\n'
-        '- **Charging:** time to full voltage, charge delivered and the current level are taken from each cell\'s own traces. '
-        'The time the current stayed above 50 mA is a descriptive threshold of mine, not a NASA definition.')
+        'I used a public copy of the files.\n'
+        f'- **Size of the test:** {n_cells} batteries, all tested at a surrounding temperature of {ambient} \u00b0C. '
+        'This is a small lab test, so it does not represent a real battery fleet, '
+        'and it cannot show how outside temperature affects wear.\n'
+        '- **Health:** a battery\'s capacity divided by the average capacity of its first three cycles.\n'
+        '- **Averages:** status, warning points and health levels use an average of 5 cycles. '
+        'The line chart shows the raw values, so cycle numbers can differ a little from reading the raw line.\n'
+        '- **Recorded times:** charge and discharge times were the same for all batteries even though their '
+        'capacities differ, so I do not use them to compare batteries.\n'
+        f'- **Voltage levels:** the batteries were emptied down to different voltages (lowest voltage reached: {cutoffs}), '
+        'so comparing one battery with another needs care.\n'
+        '- **Test schedule:** the batteries were cycled together and shared the same rest periods. '
+        'They are not independent repeats of the test.\n'
+        '- **Charging:** charge readings come from each battery\'s own voltage and current. '
+        'The 0.05 amp limit used for the last charging chart is my own choice, not a NASA definition.')
