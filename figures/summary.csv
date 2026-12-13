@@ -1,0 +1,4 @@
+battery_id,n_discharges,initial_ah,final_soh_pct,final_soh_smooth_pct,net_soh_loss_per_100_cycles,fit_soh_loss_per_100_cycles,fit_r2,first_cycle_below_85,first_cycle_below_80
+B0005,168,1.846,71.779,70.453,17.691,20.945,0.976,83,108
+B0006,168,2.025,58.563,57.667,25.488,25.124,0.964,55,63
+B0007,168,1.884,76.028,75.019,14.986,17.353,0.976,88,127
